@@ -17,27 +17,13 @@ namespace API1.Controllers
             _authRN = authRN;
         }
 
-        /// <summary>
-        /// Inicia sesión y genera un token JWT.
-        /// </summary>
-        [HttpPost("login")]
+        [HttpPost("Login")]
         [ProducesResponseType(typeof(Result<AuthResponseDTO>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(Result<AuthResponseDTO>), StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> Login([FromBody] LoginRequestDTO request) =>
             (await _authRN.LoginAsync(request)).ToResult();
 
-        /// <summary>
-        /// Registra un nuevo usuario en la aplicación.
-        /// </summary>
-        [HttpPost("register")]
-        [ProducesResponseType(typeof(Result<AuthResponseDTO>), StatusCodes.Status200OK)]
-        public async Task<IActionResult> Register([FromBody] RegisterRequestDTO request) =>
-            (await _authRN.RegisterAsync(request)).ToResult();
-
-        /// <summary>
-        /// Obtiene el perfil del usuario autenticado actual a partir del token JWT.
-        /// </summary>
-        [HttpGet("me")]
+        [HttpGet("Me")]
         [Authorize]
         [ProducesResponseType(typeof(Result<UserProfileDTO>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(Result<UserProfileDTO>), StatusCodes.Status401Unauthorized)]

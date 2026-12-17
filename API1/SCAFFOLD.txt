@@ -1,0 +1,12 @@
+# =============================================================================
+# COMANDOS DE SCAFFOLD PARA ENTITY FRAMEWORK CORE (DATABASE-FIRST)
+# =============================================================================
+# Ejecutar en: Consola del Administrador de Paquetes (Package Manager Console)
+# o vía terminal con `dotnet ef dbcontext scaffold` en WEB_API_N10\API1
+# =============================================================================
+
+# Opción 1: Usando user-secrets / cadena nombrada en configuración ("Default")
+Scaffold-DbContext "Name=ConnectionStrings:Default" Microsoft.EntityFrameworkCore.SqlServer -ContextDir Context -OutputDir Models -Context NotasDbContext -Tables dbo.Usuarios, dbo.UsuarioCredencialesBiometricas, dbo.Notas, dbo.NotaItems, dbo.NotaCompartidos -UseDatabaseNames -NoPluralize -NoOnConfiguring -DataAnnotations -Force
+
+# Opción 2: Pasando la cadena directa de MonsterASP (reemplazar <TU_PASSWORD_MONSTER>)
+Scaffold-DbContext "Server=tcp:db88708.public.databaseasp.net,1433;Database=db88708;User Id=db88708;Password=<TU_PASSWORD_MONSTER>;Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True;" Microsoft.EntityFrameworkCore.SqlServer -ContextDir Context -OutputDir Models -Context NotasDbContext -Tables dbo.Usuarios, dbo.UsuarioCredencialesBiometricas, dbo.Notas, dbo.NotaItems, dbo.NotaCompartidos -UseDatabaseNames -NoPluralize -NoOnConfiguring -DataAnnotations -Force

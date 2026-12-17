@@ -1,4 +1,5 @@
 using API1.Configuration;
+using API1.Context;
 using API1.Filters;
 using API1.Helpers;
 using API1.Middleware;
@@ -26,22 +27,48 @@ builder.Services.AddControllers(options =>
     options.Filters.Add<GlobalExceptionFilter>();
 });
 
-// 3. Base de Datos con Entity Framework Core (SQL Server nativo)
-/*
-var connectionString = configuration.GetConnectionString("Default");
-builder.Services.AddDbContext<[TuDbContext]>(options =>
+// 2.1 Configuración de CORS (Permite localhost, monsterasp.net y runasp.net)
+builder.Services.AddCors(options =>
 {
-    if (!string.IsNullOrEmpty(connectionString))
+    options.AddPolicy("AllowFrontend", policy =>
     {
-        options.UseSqlServer(connectionString);
-    }
+        policy.SetIsOriginAllowed(origin =>
+        {
+            if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+            {
+                return uri.Host == "localhost" ||
+                       uri.Host.EndsWith(".monsterasp.net", StringComparison.OrdinalIgnoreCase) ||
+                       uri.Host.EndsWith(".runasp.net", StringComparison.OrdinalIgnoreCase);
+            }
+            return false;
+        })
+        .AllowAnyHeader()
+        .AllowAnyMethod()
+        .AllowCredentials();
+    });
 });
-*/
+
+// 3. Base de Datos con Entity Framework Core (SQL Server en MonsterASP)
+var connectionString = configuration.GetConnectionString("Default")
+    ?? throw new InvalidOperationException("No se encontró la cadena de conexión 'Default' en la configuración.");
+
+builder.Services.AddDbContext<NotasDbContext>(options =>
+    options.UseSqlServer(connectionString));
+
+// 3.1 Caché en memoria y WebAuthn / Fido2 (Huella digital PWA)
+builder.Services.AddMemoryCache();
+builder.Services.AddFido2(options =>
+{
+    options.ServerDomain = configuration["Fido2:ServerDomain"] ?? "localhost";
+    options.ServerName = configuration["Fido2:ServerName"] ?? "Mis Notas";
+    options.Origins = configuration.GetSection("Fido2:Origins").Get<HashSet<string>>()
+        ?? new HashSet<string> { "https://localhost:7140", "http://localhost:5140" };
+});
 
 // 4. Autenticación y Autorización JWT Estándar
 var jwtKey = configuration["Jwt:Key"] ?? "TuSuperClaveSecretaDeDesarrolloParaProyectosPersonales123456!";
-var jwtIssuer = configuration["Jwt:Issuer"] ?? "WEB_API_N10";
-var jwtAudience = configuration["Jwt:Audience"] ?? "WEB_API_N10";
+var jwtIssuer = configuration["Jwt:Issuer"] ?? "ApiNota";
+var jwtAudience = configuration["Jwt:Audience"] ?? "ApiNota";
 
 builder.Services.AddAuthentication(options =>
 {
@@ -100,7 +127,7 @@ builder.Services.AddOpenApi(options =>
             Type = SecuritySchemeType.Http,
             Scheme = "bearer",
             BearerFormat = "JWT",
-            Description = "Ingrese su TK"
+            Description = "Ingrese su Token JWT"
         };
 
         document.Components.SecuritySchemes["Bearer"] = bearerScheme;
@@ -118,26 +145,35 @@ builder.Services.AddOpenApi(options =>
 var app = builder.Build();
 
 // Pipeline HTTP
-if (app.Environment.IsDevelopment())
+app.MapOpenApi();
+app.MapScalarApiReference(options =>
 {
-    app.MapOpenApi();
-    app.MapScalarApiReference(options =>
-    {
-        options.Layout = ScalarLayout.Classic;
-        options.Title = "WEB_API_N10";
-        options.PersistentAuthentication = true;
-        options.Theme = ScalarTheme.Kepler;
-        options.HideModels = true;
-        options.DefaultHttpClient = new KeyValuePair<ScalarTarget, ScalarClient>(
-            ScalarTarget.CSharp,
-            ScalarClient.HttpClient
-        );
-        options.DarkMode = false;
-        options.ShowSidebar = true;
-    });
-}
+    options.Layout = ScalarLayout.Classic;
+    options.Title = "ApiNota · Documentación";
+    options.PersistentAuthentication = true;
+    options.Theme = ScalarTheme.Kepler;
+    options.HideModels = true;
+    options.DefaultHttpClient = new KeyValuePair<ScalarTarget, ScalarClient>(
+        ScalarTarget.CSharp,
+        ScalarClient.HttpClient
+    );
+    options.DarkMode = true;
+    options.ShowSidebar = true;
+});
+
+app.MapGet("/", () => Results.Ok(new
+{
+    app = "ApiNota",
+    status = "Online",
+    environment = app.Environment.EnvironmentName,
+    health = "/health",
+    docs = "/scalar/v1",
+    version = configuration["App:Version"] ?? "v1.0.0"
+}));
 
 app.UseHttpsRedirection();
+
+app.UseCors("AllowFrontend");
 
 if (enableInsights)
 {
