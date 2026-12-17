@@ -29,6 +29,7 @@ namespace API1.DTOs
         public string Nombre { get; set; } = string.Empty;
         public string Rol { get; set; } = string.Empty;
         public bool TieneHuellaActiva { get; set; }
+        public bool TieneNotificacionesActivas { get; set; }
         public List<UsuarioSimpleDTO> Destinatarios { get; set; } = new();
     }
 

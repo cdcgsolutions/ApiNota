@@ -6,7 +6,7 @@
 # =============================================================================
 
 # Opción 1: Usando user-secrets / cadena nombrada en configuración ("Default")
-Scaffold-DbContext "Name=ConnectionStrings:Default" Microsoft.EntityFrameworkCore.SqlServer -ContextDir Context -OutputDir Models -Context NotasDbContext -Tables dbo.Usuarios, dbo.UsuarioCredencialesBiometricas, dbo.Notas, dbo.NotaItems, dbo.NotaCompartidos -UseDatabaseNames -NoPluralize -NoOnConfiguring -DataAnnotations -Force
+Scaffold-DbContext "Name=ConnectionStrings:Default" Microsoft.EntityFrameworkCore.SqlServer -ContextDir Context -OutputDir Models -Context NotasDbContext -Tables dbo.Usuarios, dbo.UsuarioCredencialesBiometricas, dbo.UsuarioPushSuscripciones, dbo.Notas, dbo.NotaItems, dbo.NotaCompartidos -UseDatabaseNames -NoPluralize -NoOnConfiguring -DataAnnotations -Force
 
 # Opción 2: Pasando la cadena directa de MonsterASP (reemplazar <TU_PASSWORD_MONSTER>)
-Scaffold-DbContext "Server=tcp:db88708.public.databaseasp.net,1433;Database=db88708;User Id=db88708;Password=<TU_PASSWORD_MONSTER>;Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True;" Microsoft.EntityFrameworkCore.SqlServer -ContextDir Context -OutputDir Models -Context NotasDbContext -Tables dbo.Usuarios, dbo.UsuarioCredencialesBiometricas, dbo.Notas, dbo.NotaItems, dbo.NotaCompartidos -UseDatabaseNames -NoPluralize -NoOnConfiguring -DataAnnotations -Force
+Scaffold-DbContext "Server=tcp:db88708.public.databaseasp.net,1433;Database=db88708;User Id=db88708;Password=<TU_PASSWORD_MONSTER>;Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True;" Microsoft.EntityFrameworkCore.SqlServer -ContextDir Context -OutputDir Models -Context NotasDbContext -Tables dbo.Usuarios, dbo.UsuarioCredencialesBiometricas, dbo.UsuarioPushSuscripciones, dbo.Notas, dbo.NotaItems, dbo.NotaCompartidos -UseDatabaseNames -NoPluralize -NoOnConfiguring -DataAnnotations -Force

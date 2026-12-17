@@ -37,4 +37,7 @@ public partial class Usuarios
 
     [InverseProperty("Usuario")]
     public virtual ICollection<UsuarioCredencialesBiometricas> UsuarioCredencialesBiometricas { get; set; } = new List<UsuarioCredencialesBiometricas>();
+
+    [InverseProperty("Usuario")]
+    public virtual ICollection<UsuarioPushSuscripciones> UsuarioPushSuscripciones { get; set; } = new List<UsuarioPushSuscripciones>();
 }

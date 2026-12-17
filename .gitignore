@@ -18,6 +18,7 @@ obj/
 
 ## Environment variables and secret files
 appsettings.Production.json
+*.PublishSettings
 
 ## OS generated files
 Thumbs.db

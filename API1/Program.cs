@@ -2,6 +2,7 @@ using API1.Configuration;
 using API1.Context;
 using API1.Filters;
 using API1.Helpers;
+using API1.Hubs;
 using API1.Middleware;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -38,7 +39,10 @@ builder.Services.AddCors(options =>
             {
                 return uri.Host == "localhost" ||
                        uri.Host.EndsWith(".monsterasp.net", StringComparison.OrdinalIgnoreCase) ||
-                       uri.Host.EndsWith(".runasp.net", StringComparison.OrdinalIgnoreCase);
+                       uri.Host.EndsWith(".runasp.net", StringComparison.OrdinalIgnoreCase) ||
+                       uri.Host.EndsWith(".tryasp.net", StringComparison.OrdinalIgnoreCase) ||
+                       uri.Host.EndsWith(".dosap.net", StringComparison.OrdinalIgnoreCase) ||
+                       uri.Host.EndsWith(".flyasp.net", StringComparison.OrdinalIgnoreCase);
             }
             return false;
         })
@@ -55,8 +59,9 @@ var connectionString = configuration.GetConnectionString("Default")
 builder.Services.AddDbContext<NotasDbContext>(options =>
     options.UseSqlServer(connectionString));
 
-// 3.1 Caché en memoria y WebAuthn / Fido2 (Huella digital PWA)
+// 3.1 Caché en memoria, SignalR y WebAuthn / Fido2 (Huella digital PWA)
 builder.Services.AddMemoryCache();
+builder.Services.AddSignalR();
 builder.Services.AddFido2(options =>
 {
     options.ServerDomain = configuration["Fido2:ServerDomain"] ?? "localhost";
@@ -88,6 +93,19 @@ builder.Services.AddAuthentication(options =>
         ValidateAudience = true,
         ValidAudience = jwtAudience,
         ClockSkew = TimeSpan.Zero
+    };
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            var accessToken = context.Request.Query["access_token"];
+            var path = context.HttpContext.Request.Path;
+            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/notas"))
+            {
+                context.Token = accessToken;
+            }
+            return Task.CompletedTask;
+        }
     };
 });
 
@@ -184,6 +202,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<NotasHub>("/hubs/notas");
 app.MapHealthChecks("/health");
 
 app.Run();

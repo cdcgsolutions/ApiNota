@@ -56,6 +56,9 @@ namespace API1.RN
             var tieneHuella = await _context.UsuarioCredencialesBiometricas
                 .AnyAsync(c => c.UsuarioId == user.Id && c.EstaActivo);
 
+            var tieneNotificaciones = await _context.UsuarioPushSuscripciones
+                .AnyAsync(s => s.UsuarioId == user.Id && s.EstaActivo);
+
             var destinatarios = await _context.Usuarios
                 .AsNoTracking()
                 .Where(u => u.EstaActivo && u.Id != userId)
@@ -75,6 +78,7 @@ namespace API1.RN
                 Nombre = user.Nombre,
                 Rol = user.Rol,
                 TieneHuellaActiva = tieneHuella,
+                TieneNotificacionesActivas = tieneNotificaciones,
                 Destinatarios = destinatarios
             });
         }

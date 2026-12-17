@@ -20,6 +20,8 @@ public partial class NotasDbContext : DbContext
 
     public virtual DbSet<UsuarioCredencialesBiometricas> UsuarioCredencialesBiometricas { get; set; }
 
+    public virtual DbSet<UsuarioPushSuscripciones> UsuarioPushSuscripciones { get; set; }
+
     public virtual DbSet<Usuarios> Usuarios { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -67,6 +69,16 @@ public partial class NotasDbContext : DbContext
             entity.HasOne(d => d.Usuario).WithMany(p => p.UsuarioCredencialesBiometricas)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_CredBio_Usuarios");
+        });
+
+        modelBuilder.Entity<UsuarioPushSuscripciones>(entity =>
+        {
+            entity.Property(e => e.EstaActivo).HasDefaultValue(true, "DF_PushSus_EstaActivo");
+            entity.Property(e => e.FechaCreacion).HasDefaultValueSql("(sysdatetime())", "DF_PushSus_FechaCreacion");
+
+            entity.HasOne(d => d.Usuario).WithMany(p => p.UsuarioPushSuscripciones)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_PushSus_Usuarios");
         });
 
         modelBuilder.Entity<Usuarios>(entity =>

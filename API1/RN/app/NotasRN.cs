@@ -14,17 +14,31 @@ namespace API1.RN.app
     {
         private readonly NotasDbContext _context;
         private readonly IMapper _mapper;
+        private readonly NotificacionRN _notificacionRN;
 
-        public NotasRN(NotasDbContext context, IMapper mapper)
+        public NotasRN(NotasDbContext context, IMapper mapper, NotificacionRN notificacionRN)
         {
             _context = context;
             _mapper = mapper;
+            _notificacionRN = notificacionRN;
         }
 
         private static bool TryGetUserId(ClaimsPrincipal principal, out int userId)
         {
             var idStr = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             return int.TryParse(idStr, out userId);
+        }
+
+        private async Task<string> ObtenerActorNombreAsync(ClaimsPrincipal principal, int miId)
+        {
+            var claim = principal.FindFirst("NombreMostrar")?.Value;
+            if (!string.IsNullOrWhiteSpace(claim)) return claim;
+
+            return await _context.Usuarios
+                .AsNoTracking()
+                .Where(u => u.Id == miId)
+                .Select(u => u.Nombre)
+                .FirstOrDefaultAsync() ?? "Tu pareja";
         }
 
         private IQueryable<Notas> QueryVisibles(int miId) =>
@@ -192,7 +206,27 @@ namespace API1.RN.app
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                return await GetByIdAsync(principal, entidad.Id);
+                var cargada = await QueryVisibles(miId).AsNoTracking().FirstAsync(n => n.Id == entidad.Id);
+
+                if (dto.CompartirConUsuarioId.HasValue)
+                {
+                    var destinoId = dto.CompartirConUsuarioId.Value;
+                    var actorNombre = await ObtenerActorNombreAsync(principal, miId);
+                    await _notificacionRN.NotificarCambioNotaAsync(
+                        destinoId,
+                        new NotaEventoTiempoRealDTO
+                        {
+                            Accion = "creada",
+                            NotaId = cargada.Id,
+                            ActorNombre = actorNombre,
+                            Nota = MapConPermisos(cargada, destinoId)
+                        },
+                        enviarPush: true,
+                        tituloPush: $"{actorNombre} te compartió",
+                        cuerpoPush: cargada.Titulo);
+                }
+
+                return Result.Ok(MapConPermisos(cargada, miId));
             }
             catch
             {
@@ -223,6 +257,11 @@ namespace API1.RN.app
             if (!puedeEditar)
                 return Result.Fail403<NotaDTO>("Esta nota compartida es de solo lectura.");
 
+            var prevDestinos = entidad.NotaCompartidos
+                .Where(c => c.EstaActivo)
+                .Select(c => c.UsuarioDestinoId)
+                .ToHashSet();
+
             await using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
@@ -243,7 +282,62 @@ namespace API1.RN.app
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                return await GetByIdAsync(principal, entidad.Id);
+                var cargada = await QueryVisibles(miId).AsNoTracking().FirstAsync(n => n.Id == entidad.Id);
+                var destinosActuales = cargada.NotaCompartidos
+                    .Where(c => c.EstaActivo)
+                    .Select(c => c.UsuarioDestinoId)
+                    .ToHashSet();
+                var actorNombre = await ObtenerActorNombreAsync(principal, miId);
+
+                foreach (var quitadoId in prevDestinos.Except(destinosActuales))
+                {
+                    await _notificacionRN.NotificarCambioNotaAsync(
+                        quitadoId,
+                        new NotaEventoTiempoRealDTO
+                        {
+                            Accion = "eliminada",
+                            NotaId = cargada.Id,
+                            ActorNombre = actorNombre
+                        },
+                        enviarPush: false);
+                }
+
+                if (esMia)
+                {
+                    foreach (var destinoId in destinosActuales)
+                    {
+                        bool recienCompartida = !prevDestinos.Contains(destinoId);
+                        await _notificacionRN.NotificarCambioNotaAsync(
+                            destinoId,
+                            new NotaEventoTiempoRealDTO
+                            {
+                                Accion = recienCompartida ? "creada" : "actualizada",
+                                NotaId = cargada.Id,
+                                ActorNombre = actorNombre,
+                                Nota = MapConPermisos(cargada, destinoId)
+                            },
+                            enviarPush: true,
+                            tituloPush: recienCompartida ? $"{actorNombre} te compartió" : $"{actorNombre} actualizó una nota",
+                            cuerpoPush: cargada.Titulo);
+                    }
+                }
+                else
+                {
+                    await _notificacionRN.NotificarCambioNotaAsync(
+                        cargada.UsuarioCreadorId,
+                        new NotaEventoTiempoRealDTO
+                        {
+                            Accion = "actualizada",
+                            NotaId = cargada.Id,
+                            ActorNombre = actorNombre,
+                            Nota = MapConPermisos(cargada, cargada.UsuarioCreadorId)
+                        },
+                        enviarPush: true,
+                        tituloPush: $"{actorNombre} actualizó una nota",
+                        cuerpoPush: cargada.Titulo);
+                }
+
+                return Result.Ok(MapConPermisos(cargada, miId));
             }
             catch (InvalidOperationException ex)
             {
@@ -417,7 +511,38 @@ namespace API1.RN.app
             entidad.FechaActualizacion = FechaHelper.AhoraBolivia;
             await _context.SaveChangesAsync();
 
-            return await GetByIdAsync(principal, entidad.Id);
+            var cargada = await QueryVisibles(miId).AsNoTracking().FirstAsync(n => n.Id == entidad.Id);
+
+            if (tieneTexto || tieneToggleItem)
+            {
+                var destinatariosNotificar = esMia
+                    ? cargada.NotaCompartidos.Where(c => c.EstaActivo).Select(c => c.UsuarioDestinoId).ToList()
+                    : new List<int> { cargada.UsuarioCreadorId };
+
+                if (destinatariosNotificar.Count > 0)
+                {
+                    var actorNombre = await ObtenerActorNombreAsync(principal, miId);
+                    var textoNuevo = dto.NuevoItemTexto?.Trim();
+
+                    foreach (var destinoId in destinatariosNotificar)
+                    {
+                        await _notificacionRN.NotificarCambioNotaAsync(
+                            destinoId,
+                            new NotaEventoTiempoRealDTO
+                            {
+                                Accion = "actualizada",
+                                NotaId = cargada.Id,
+                                ActorNombre = actorNombre,
+                                Nota = MapConPermisos(cargada, destinoId)
+                            },
+                            enviarPush: tieneTexto,
+                            tituloPush: tieneTexto ? $"{actorNombre} agregó a \"{cargada.Titulo}\"" : null,
+                            cuerpoPush: textoNuevo);
+                    }
+                }
+            }
+
+            return Result.Ok(MapConPermisos(cargada, miId));
         }
 
         public async Task<Result<object>> DarDeBajaAsync(ClaimsPrincipal principal, int id)
@@ -431,9 +556,31 @@ namespace API1.RN.app
             if (entidad == null)
                 return Result.Fail404<object>("Nota no encontrada o solo el creador puede eliminarla.");
 
+            var destinos = await _context.NotaCompartidos
+                .Where(c => c.NotaId == entidad.Id && c.EstaActivo)
+                .Select(c => c.UsuarioDestinoId)
+                .ToListAsync();
+
             entidad.EstaActivo = false;
             entidad.FechaActualizacion = FechaHelper.AhoraBolivia;
             await _context.SaveChangesAsync();
+
+            if (destinos.Count > 0)
+            {
+                var actorNombre = await ObtenerActorNombreAsync(principal, miId);
+                foreach (var destinoId in destinos)
+                {
+                    await _notificacionRN.NotificarCambioNotaAsync(
+                        destinoId,
+                        new NotaEventoTiempoRealDTO
+                        {
+                            Accion = "eliminada",
+                            NotaId = entidad.Id,
+                            ActorNombre = actorNombre
+                        },
+                        enviarPush: false);
+                }
+            }
 
             return Result.Ok("Nota eliminada correctamente.");
         }
