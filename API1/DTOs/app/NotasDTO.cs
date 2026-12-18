@@ -31,6 +31,8 @@ namespace API1.DTOs.app
         public string? CompartidaConNombre { get; set; }
         public DateTime FechaCreacion { get; set; }
         public DateTime? FechaActualizacion { get; set; }
+        public DateTime? FechaArchivado { get; set; }
+        public bool EstaArchivada => FechaArchivado.HasValue;
         public List<NotaItemDTO> Items { get; set; } = new();
     }
 
@@ -59,6 +61,7 @@ namespace API1.DTOs.app
         public string? NuevoItemTexto { get; set; }
 
         public bool ToggleFijar { get; set; }
+        public bool ToggleArchivar { get; set; }
     }
 
     public class NotaMap : Profile
@@ -96,6 +99,7 @@ namespace API1.DTOs.app
                 .ForMember(d => d.EstaActivo, o => o.Ignore())
                 .ForMember(d => d.FechaCreacion, o => o.Ignore())
                 .ForMember(d => d.FechaActualizacion, o => o.Ignore())
+                .ForMember(d => d.FechaArchivado, o => o.Ignore())
                 .ForMember(d => d.NotaItems, o => o.Ignore())
                 .ForMember(d => d.NotaCompartidos, o => o.Ignore())
                 .ForMember(d => d.UsuarioCreador, o => o.Ignore());

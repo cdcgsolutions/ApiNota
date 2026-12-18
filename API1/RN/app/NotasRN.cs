@@ -6,21 +6,70 @@ using API1.Helpers;
 using API1.Models;
 using AutoMapper;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using System.Security.Claims;
 
 namespace API1.RN.app
 {
     public class NotasRN
     {
+        private const string CachePurgaKey = "Notas_UltimaPurgaHistorial";
+
         private readonly NotasDbContext _context;
         private readonly IMapper _mapper;
         private readonly NotificacionRN _notificacionRN;
+        private readonly IMemoryCache _cache;
 
-        public NotasRN(NotasDbContext context, IMapper mapper, NotificacionRN notificacionRN)
+        public NotasRN(
+            NotasDbContext context,
+            IMapper mapper,
+            NotificacionRN notificacionRN,
+            IMemoryCache cache)
         {
             _context = context;
             _mapper = mapper;
             _notificacionRN = notificacionRN;
+            _cache = cache;
+        }
+
+        private async Task PurgarHistorialVencidoAsync(CancellationToken c = default)
+        {
+            if (_cache.TryGetValue(CachePurgaKey, out _)) return;
+
+            var limite = FechaHelper.AhoraBolivia.AddDays(-30);
+            var idsVencidas = await _context.Notas
+                .Where(n => (n.FechaArchivado != null && n.FechaArchivado <= limite) ||
+                            (!n.EstaActivo && (n.FechaActualizacion ?? n.FechaCreacion) <= limite))
+                .Select(n => n.Id)
+                .ToListAsync(c);
+
+            if (idsVencidas.Count > 0)
+            {
+                await using var tx = await _context.Database.BeginTransactionAsync(c);
+                try
+                {
+                    await _context.NotaItems
+                        .Where(i => idsVencidas.Contains(i.NotaId))
+                        .ExecuteDeleteAsync(c);
+
+                    await _context.NotaCompartidos
+                        .Where(s => idsVencidas.Contains(s.NotaId))
+                        .ExecuteDeleteAsync(c);
+
+                    await _context.Notas
+                        .Where(n => idsVencidas.Contains(n.Id))
+                        .ExecuteDeleteAsync(c);
+
+                    await tx.CommitAsync(c);
+                }
+                catch
+                {
+                    await tx.RollbackAsync(c);
+                    return;
+                }
+            }
+
+            _cache.Set(CachePurgaKey, true, TimeSpan.FromHours(12));
         }
 
         private static bool TryGetUserId(ClaimsPrincipal principal, out int userId)
@@ -71,10 +120,17 @@ namespace API1.RN.app
             if (!TryGetUserId(principal, out int miId))
                 return Result.Fail401<ResponseListDTO<NotaDTO>>("Usuario no autenticado.");
 
+            await PurgarHistorialVencidoAsync(c);
+
             if (pageNumber < 1) pageNumber = 1;
             if (pageSize < 1) pageSize = 20;
 
             var query = QueryVisibles(miId).AsNoTracking();
+            bool esHistorial = string.Equals(vista?.Trim(), "history", StringComparison.OrdinalIgnoreCase);
+
+            query = esHistorial
+                ? query.Where(n => n.FechaArchivado != null)
+                : query.Where(n => n.FechaArchivado == null);
 
             switch (vista?.Trim())
             {
@@ -108,9 +164,9 @@ namespace API1.RN.app
             var totalItems = await query.CountAsync(c);
             var totalPages = (int)Math.Ceiling(totalItems / (double)pageSize);
 
-            var entidades = await query
-                .OrderByDescending(n => n.EsFijada)
-                .ThenByDescending(n => n.FechaActualizacion ?? n.FechaCreacion)
+            var entidades = await (esHistorial
+                    ? query.OrderByDescending(n => n.FechaArchivado)
+                    : query.OrderByDescending(n => n.EsFijada).ThenByDescending(n => n.FechaActualizacion ?? n.FechaCreacion))
                 .Skip((pageNumber - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync(c);
@@ -448,8 +504,8 @@ namespace API1.RN.app
             bool tieneTexto = !string.IsNullOrWhiteSpace(dto.NuevoItemTexto);
             bool tieneToggleItem = dto.ToggleItemId.HasValue && dto.ToggleItemId.Value > 0;
 
-            if (!dto.ToggleFijar && !tieneToggleItem && !tieneTexto)
-                return Result.Fail400<NotaDTO>("Debe indicar al menos una acción rápida (ToggleFijar, ToggleItemId o NuevoItemTexto).");
+            if (!dto.ToggleFijar && !dto.ToggleArchivar && !tieneToggleItem && !tieneTexto)
+                return Result.Fail400<NotaDTO>("Debe indicar al menos una acción rápida (ToggleFijar, ToggleArchivar, ToggleItemId o NuevoItemTexto).");
 
             int notaId = dto.NotaId;
             if (notaId <= 0 && tieneToggleItem)
@@ -477,6 +533,22 @@ namespace API1.RN.app
                     return Result.Fail403<NotaDTO>("Solo el creador puede fijar o desfijar la nota.");
 
                 entidad.EsFijada = !entidad.EsFijada;
+            }
+
+            if (dto.ToggleArchivar)
+            {
+                if (!esMia)
+                    return Result.Fail403<NotaDTO>("Solo el creador puede concluir o restaurar la nota.");
+
+                if (entidad.FechaArchivado.HasValue)
+                {
+                    entidad.FechaArchivado = null;
+                }
+                else
+                {
+                    entidad.FechaArchivado = FechaHelper.AhoraBolivia;
+                    entidad.EsFijada = false;
+                }
             }
 
             if (tieneToggleItem)
@@ -513,7 +585,7 @@ namespace API1.RN.app
 
             var cargada = await QueryVisibles(miId).AsNoTracking().FirstAsync(n => n.Id == entidad.Id);
 
-            if (tieneTexto || tieneToggleItem)
+            if (tieneTexto || tieneToggleItem || dto.ToggleArchivar)
             {
                 var destinatariosNotificar = esMia
                     ? cargada.NotaCompartidos.Where(c => c.EstaActivo).Select(c => c.UsuarioDestinoId).ToList()
@@ -550,39 +622,83 @@ namespace API1.RN.app
             if (!TryGetUserId(principal, out int miId))
                 return Result.Fail401<object>("Usuario no autenticado.");
 
-            var entidad = await _context.Notas
-                .FirstOrDefaultAsync(n => n.Id == id && n.EstaActivo && n.UsuarioCreadorId == miId);
+            var entidad = await QueryVisibles(miId)
+                .FirstOrDefaultAsync(n => n.Id == id && n.UsuarioCreadorId == miId);
 
             if (entidad == null)
                 return Result.Fail404<object>("Nota no encontrada o solo el creador puede eliminarla.");
 
-            var destinos = await _context.NotaCompartidos
-                .Where(c => c.NotaId == entidad.Id && c.EstaActivo)
+            var destinos = entidad.NotaCompartidos
+                .Where(c => c.EstaActivo)
                 .Select(c => c.UsuarioDestinoId)
-                .ToListAsync();
+                .ToList();
 
-            entidad.EstaActivo = false;
-            entidad.FechaActualizacion = FechaHelper.AhoraBolivia;
-            await _context.SaveChangesAsync();
+            var actorNombre = destinos.Count > 0
+                ? await ObtenerActorNombreAsync(principal, miId)
+                : string.Empty;
 
-            if (destinos.Count > 0)
+            if (!entidad.FechaArchivado.HasValue)
             {
-                var actorNombre = await ObtenerActorNombreAsync(principal, miId);
+                var ahora = FechaHelper.AhoraBolivia;
+                entidad.FechaArchivado = ahora;
+                entidad.EsFijada = false;
+                entidad.FechaActualizacion = ahora;
+                await _context.SaveChangesAsync();
+
                 foreach (var destinoId in destinos)
                 {
                     await _notificacionRN.NotificarCambioNotaAsync(
                         destinoId,
                         new NotaEventoTiempoRealDTO
                         {
-                            Accion = "eliminada",
+                            Accion = "actualizada",
                             NotaId = entidad.Id,
-                            ActorNombre = actorNombre
+                            ActorNombre = actorNombre,
+                            Nota = MapConPermisos(entidad, destinoId)
                         },
                         enviarPush: false);
                 }
+
+                return Result.Ok("Nota concluida y movida al historial (30 días).");
             }
 
-            return Result.Ok("Nota eliminada correctamente.");
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                await _context.NotaItems
+                    .Where(i => i.NotaId == entidad.Id)
+                    .ExecuteDeleteAsync();
+
+                await _context.NotaCompartidos
+                    .Where(c => c.NotaId == entidad.Id)
+                    .ExecuteDeleteAsync();
+
+                await _context.Notas
+                    .Where(n => n.Id == entidad.Id)
+                    .ExecuteDeleteAsync();
+
+                await tx.CommitAsync();
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                return Result.Fail500<object>("Error al eliminar definitivamente la nota.");
+            }
+
+            foreach (var destinoId in destinos)
+            {
+                await _notificacionRN.NotificarCambioNotaAsync(
+                    destinoId,
+                    new NotaEventoTiempoRealDTO
+                    {
+                        Accion = "eliminada",
+                        NotaId = entidad.Id,
+                        ActorNombre = actorNombre
+                    },
+                    enviarPush: false);
+            }
+
+            return Result.Ok("Nota eliminada definitivamente.");
         }
     }
 }

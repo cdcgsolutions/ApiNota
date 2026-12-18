@@ -31,6 +31,9 @@ public partial class Notas
     [Precision(0)]
     public DateTime? FechaActualizacion { get; set; }
 
+    [Precision(0)]
+    public DateTime? FechaArchivado { get; set; }
+
     [InverseProperty("Nota")]
     public virtual ICollection<NotaCompartidos> NotaCompartidos { get; set; } = new List<NotaCompartidos>();
 
